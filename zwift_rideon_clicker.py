@@ -6,7 +6,7 @@ Uses OpenCV template matching to find the Ride On button on screen
 and clicks it automatically. Much more accurate than color detection.
 
 Requirements:
-    pip3 install pyautogui numpy mss opencv-python
+    pip3 install pyautogui numpy mss opencv-python-headless
 
 macOS Setup:
     System Settings → Privacy & Security → Screen Recording → enable Terminal
@@ -37,8 +37,7 @@ TEMPLATE_PATH = Path(__file__).parent / "rideon_template.png"
 # Match confidence threshold (0.0 to 1.0).
 # Higher = stricter matching, fewer false positives.
 # Lower = more tolerant, catches the button in more conditions.
-# Start at 0.7, raise to 0.8 if false positives, lower to 0.6 if missing clicks.
-MATCH_THRESHOLD = 0.7
+MATCH_THRESHOLD = 0.85
 
 # How often to scan (seconds)
 SCAN_INTERVAL = 0.5
@@ -50,16 +49,21 @@ CLICK_COOLDOWN = 3.0
 #   0 = all screens combined
 #   1 = primary display
 #   2 = secondary display
-MONITOR_INDEX = 0
+MONITOR_INDEX = 2
 
 # Retina scale: 2 for built-in Retina, 1 for external non-Retina
-RETINA_SCALE = 2
+RETINA_SCALE = 1
 
-# Template scaling: the template might not match the in-game size exactly.
-# The script tries multiple scales to find the best match.
+# Restrict scanning to a specific region of the screen.
+# Dramatically reduces false positives and CPU usage.
+# Use the region finder script to get your coordinates, then paste here.
+USE_REGION = False
+SCAN_REGION = (1018, 1351, 83, 490)  # (left, top, width, height) in logical pixels
+
+# Template scaling: tries multiple scales to find the best match.
 # Range: (min_scale, max_scale, steps)
 MULTI_SCALE = True
-SCALE_RANGE = (0.5, 2.0, 10)  # 10 steps between 50% and 200%
+SCALE_RANGE = (0.8, 1.5, 5)
 
 # Log file
 LOG_DIR = Path.home() / ".zwift-rideon"
@@ -168,6 +172,7 @@ def main():
     log.info(f"  Threshold:      {MATCH_THRESHOLD}")
     log.info(f"  Multi-scale:    {'ON' if MULTI_SCALE else 'OFF'}")
     log.info(f"  Monitor:        {'all screens' if MONITOR_INDEX == 0 else f'monitor {MONITOR_INDEX}'}")
+    log.info(f"  Region lock:    {'ON ' + str(SCAN_REGION) if USE_REGION else 'OFF (full monitor)'}")
     log.info(f"  Scan interval:  {SCAN_INTERVAL}s")
     log.info(f"  Click cooldown: {CLICK_COOLDOWN}s")
     log.info(f"  Retina scale:   {RETINA_SCALE}x")
@@ -184,7 +189,23 @@ def main():
     try:
         while True:
             try:
-                monitor = sct.monitors[MONITOR_INDEX]
+                if USE_REGION:
+                    # Scan only a specific rectangle
+                    rl, rt, rw, rh = SCAN_REGION
+                    monitor = {
+                        "left": rl * RETINA_SCALE,
+                        "top": rt * RETINA_SCALE,
+                        "width": rw * RETINA_SCALE,
+                        "height": rh * RETINA_SCALE,
+                    }
+                    # For click coordinate conversion
+                    region_offset_x = rl
+                    region_offset_y = rt
+                else:
+                    monitor = sct.monitors[MONITOR_INDEX]
+                    region_offset_x = monitor["left"] // RETINA_SCALE
+                    region_offset_y = monitor["top"] // RETINA_SCALE
+
                 screenshot = sct.grab(monitor)
 
                 # mss returns BGRA, OpenCV uses BGR
@@ -197,8 +218,8 @@ def main():
                     now = time.time()
                     if now - last_click_time >= CLICK_COOLDOWN:
                         # Convert screenshot pixels to logical screen coords
-                        click_x = (monitor["left"] + sx) // RETINA_SCALE
-                        click_y = (monitor["top"] + sy) // RETINA_SCALE
+                        click_x = region_offset_x + sx // RETINA_SCALE
+                        click_y = region_offset_y + sy // RETINA_SCALE
 
                         clicks += 1
                         log.info(
